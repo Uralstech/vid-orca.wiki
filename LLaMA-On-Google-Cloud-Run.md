@@ -1,151 +1,109 @@
-# Deploying LLaMA models to Google Cloud Run
+# Vid Orca
 
-## Setup
+## NOTE
+This is still incomplete! I am working on finishing the wiki.
 
-### Updating the scripts
+## Deploying LLaMA models to Google Cloud
 
-* In `main.py`, line **34**, remove `n_gpu_layers=43,` - including the comma. `n_gpu_layers` defines how much of the model to offload to your GPU, but as we are using Cloud Run, which does not have GPU processing, we don't need this.
-* In `Dockerfile` remove lines **11**, **13**, **16**, **18**, **24** and **39**.
-* Also in `Dockerfile`, change line **6** to `FROM python:3.11-slim-bullseye`.
+### What you will need
+
+* [***Docker Desktop***](https://www.docker.com/)
+* [***Google Cloud CLI***](https://cloud.google.com/sdk/docs/install)
+
+### Basic setup
+* Fork/Download this repo and create a new folder called **models**.
+* Download any **LLaMA or LLaMA 2 derived GGUF model**.
+	
+	> With LLaMA CPP dropping support for GGML models, you will have to convert your GGML models to GGUF using the scripts given in the LLaMA CPP repo.<br/>
+	> I am working on a tutorial on how to do so. But here are the basic steps on how to do it:
+	>  * Clone the [***LLaMA CPP repo***](https://github.com/ggerganov/llama.cpp).
+	>  * Follow the installation steps given [***here***](https://github.com/ggerganov/llama.cpp#build). 
+	>  * Run `pip install -r requirements.txt`.
+	>  * For LLaMA 2 models, run:<br/>
+	>	  `python convert-llama-ggmlv3-to-gguf.py --input PATH_TO_THE_INPUT_GGML_FILE --output PATH_TO_THE_OUTPUT_GGUF_FILE --name "NAME OF YOUR MODEL" --eps 1e-5 --context-length 4096`
+	>  * For LLaMA 1 models, run:<br/>
+	>	  `python convert-llama-ggmlv3-to-gguf.py --input PATH_TO_THE_INPUT_GGML_FILE --output PATH_TO_THE_OUTPUT_GGUF_FILE --name "NAME OF YOUR MODEL" --eps 1e-6 --context-length 2048`
+	>  > For my LLaMA 2 13b model, on Linux, the command is:<br/>
+	>  >  `python3 convert-llama-ggmlv3-to-gguf.py --input ../vid-orca/NOCOMMIT/Models/llama-2-13b-chat.ggmlv3.q3_K_S.bin --output ../vid-orca/models/llama-2-13b-chat.gguf.q3_K_S.bin --name "LLaMA-2 13b GGUF q3_K_S" --eps 1e-5 --context-length 4096`
+	>
+	> You've now converted your GGML model to a GGUF model! Just a few things to note about the commands above:
+	>  * You may need to replace `pip` and/or `python` with `pip3` and/or `python3`, depending on your Python configuration.
+	>  * If your LLaMA 1 models have a context length of more than 2048 or your LLaMA 2 models have it more than 4096, you will have to increase the `--context-length` argument of the conversion command. 
+	> <br/><br/>
+	>
+	> I am using **llama-2-13b-chat.ggmlv3.q3_K_S.bin** from <https://huggingface.co/TheBloke/Llama-2-13B-chat-GGML> converted to GGUF (it is available here: <https://huggingface.co/uralstech/LLaMA-2-13b-Chat-GGUF>).
+	> I am using the 13b model as it has good performance at much lower hardware requirements than the 70b model.
+
+* Move the downloaded `.bin` file to the **models** folder.
+* In the `main.py` file, under the `src` folder, change the following lines:
+	* Change the last part of the `MODEL_PATH` variable (line **18**) to your model file's name. Like `../models/Your-LLaMA-2_model.bin`.
+	* Add your model's name to the `APP_NAME` variable (line **21**).
+
+### Authentication
+Depending on your use, you may or may not need client authentication for the Cloud Run/Compute Engine service.
+If you are making an app which uses the service, for example, you may want authentication so that only your app's users can access it.
+
+This project is configured to use Firebase Admin SDK authentication, so, if you already have Firebase Auth set up in your app, you can integrate the service easily.
+
+If you **do not** want authentication or are using a different method of authenticating your users, here are the steps to remove the Admin SDK integration from Vid Orca:
+* In `main.py`, set the `USE_FIREBASE_ADMIN_AUTH` variable (line **16**) to `False`.
+* In `Dockerfile` remove line **37**
+
+If you **want** end-user authentication for the service using Firebase Admin SDK,
+link a [***Firebase***](https://console.firebase.google.com/) project to your Google Cloud project, if you haven't already.<br/>
+Your app or website will also need [***Firebase Authentication***](https://firebase.google.com/docs/auth/where-to-start) to be able to access the service.
+
+If you are using Google Cloud Run (more about that later), there is also a way to restrict access to only you and other Google Cloud services.  
 
 ### Google Cloud project setup
-
-* Enable the Google Cloud Run API:
+* For new Google Cloud projects:
+    * Go to [***Google Cloud Console***](https://console.cloud.google.com/) and create a new project.
+    * Link a billing account to the project.
+* Enable the Artifact Registry API:
     ```bash
-    gcloud services enable run.googleapis.com
+    gcloud services enable artifactregistry.googleapis.com
     ```
 
-## Building, testing and uploading the Docker image
+### Google Cloud Artifact Registry setup
 
-If you want to test/run the image locally and have Admin SDK authentication enabled, you will **have** to set `USE_FIREBASE_ADMIN_AUTH` to `False` to disable it. This is the easiest way to test the service. Once you're ready to upload it to Google Cloud Run, set it back to `True` and build the image again.
+* Go to the [***Google Cloud Artifact Registry***](https://console.cloud.google.com/artifacts) for your project and create a new repository.
+* Name your repository.
+* Set the format to `Docker`.
+* Choose a region or multi-region area.
+* Create your repository.
+* Set up authentication for Docker using one of the ways defined in the [***Google Cloud Artifact Registry documentation***](https://cloud.google.com/artifact-registry/docs/docker/authentication).
 
-* Replace `REGION`, `PROJECT`, `REPOSITORY` and `IMAGE_NAME` with your desired values an run:<br/>
-    * Command Prompt (Windows)
-    	```cmd
-    	SET VERSION="1.2.10"
-    	SET REGION="Google Cloud Platform region"
-    	SET PROJECT="Google Cloud project ID"
-		SET REPOSITORY="Google Cloud Artifact Registry repository name"
+### Choose your path
+I have documented two ways of deploying LLaMA models to Google Cloud. Choose what is best for you!
 
-		REM The below line will make the image name the same as the repository name. To change it, replace %REPOSITORY% with the name.
-    	SET IMAGE_NAME=%REPOSITORY%
+#### Using Google Cloud Run
 
-		SET NAME="%REGION%-docker.pkg.dev/%PROJECT%/%REPOSITORY%/%IMAGE_NAME%:%VERSION%"
+* **Pros**
+	* **Easy to setup.**
+	* **Very cheap.** Google only charges you while a request is being processed (depending on your setup).
+* **Cons**
+	* **Very slow.** Cloud Run does not allow you to use GPUs.
+		* My 13b model took nearly **two minutes** to process a single request.
 
-    	docker build -t %NAME% .
-    	docker run -p 8080:8080 %NAME%
-    	```
-    * Bash
-		```bash
-		export VERSION="1.2.10"
-		export REGION="Google Cloud Platform region"
-		export PROJECT="Google Cloud project ID"
-		export REPOSITORY="Google Cloud Artifact Registry repository name"
+If you want to deploy your model to Google Cloud Run, check out <https://github.com/Uralstech/vid-orca/wiki/LLaMA-On-Google-Cloud-Run>.
 
-		# The below line will make the image name the same as the repository name. To change it, replace $REPOSITORY 	with the name.
-		export IMAGE_NAME=$REPOSITORY
+#### Using Google Compute Engine VMs
 
-		export NAME="$REGION-docker.pkg.dev/$PROJECT/$REPOSITORY/$IMAGE_NAME:$VERSION"
+* **Pros**
+	* **GCE allows you to use GPUs.** This makes your models ***way*** faster.
+		* My 13b model only took **ten seconds** to process a request.
+* **Cons**
+	* **Harder to set up.**
+	* **More expensive than Cloud Run and charges you for the whole time the VM is running.** In my configuration, it costs **$0.34 per *hour*** or **$228.93 per *month***.
 
-		docker build -t $NAME .
-		docker run -p 8080:8080 $NAME
-		```
-* When Docker is done building the image, you can test it by opening a new terminal window and running:
-    * Command Prompt (Windows)
-		```cmd
-    	curl -X POST "http://localhost:8080/api/chat" ^
-    	-H  "accept: application/json" ^
-    	-H  "Content-Type: application/json" ^
-    	-d "{\"messages\":[{\"role\":\"system\",\"content\":\"You are a helpful assistant AI.\"},{\"role\":\"user\",\"content\":\"Who made Linux?\"}]}"
-    	```
-    * Bash
-		```bash
-		curl -X POST "http://localhost:8080/api/chat" \
-		-H "accept: application/json" \
-		-H "Content-Type: application/json" \
-		-d "{\"messages\":[{\"role\":\"system\",\"content\":\"You are a helpful assistant AI.\"},{\"role\":\"user\",\"content\":\"Who made Linux?\"}]}"
-		```
-* Once you get the output, you can go back to the terminal running the container and press `Ctrl+C` to stop the container.
-* To push the Docker image to the Google Cloud Artifact Registry, run:
-    * Command Prompt (Windows)
-		```cmd
-    	docker push %NAME%
-    	```
-    * Bash
-		```bash
-		docker push $NAME
-		```
+If you want to deploy your model to Google Compute Engine, check out <https://github.com/Uralstech/vid-orca/wiki/LLaMA-On-Google-Compute-Engine>.
 
-## Creating the Cloud Run service
-
-* Go to [***Google Cloud Run***](https://console.cloud.google.com/run).
-* Create a new service.
-* Select the uploaded container image.
-* Name the service.
-* Choose a region.
-* Choose `Require authentication` if you want to restrict the service to only be accessed by you and your other Google Cloud services.
-* Under `Container, Networking, Security` in the `Container` section, set the memory capacity and CPU count according to the LLaMA model.
-* Create the service.
-
-## Testing the deployment
-
-* To get the url of the Google Cloud Run service, run:
-    * Command Prompt (Windows)
-		```cmd
-    	gcloud run services describe "Cloud Run service name" --region "Cloud Run service region" --format "value(status.url)" > temp.txt
-    	SET /p URL= < temp.txt
-    	DEL temp.txt
-    	```
-    * Bash
-		```bash
-		export URL=$(gcloud run services describe "Cloud Run service name" --region "Cloud Run service region" --format "value(status.url)")
-		```
-* To test the deployment on a Google Cloud Run service:
-	* Which **does not** require any authentication, run:
-    	* Command Prompt (Windows)
-			```cmd
-    		curl -X POST "%URL%/api/chat" ^
-    		-H  "accept: application/json" ^
-    		-H  "Content-Type: application/json" ^
-    		-d "{\"messages\":[{\"role\":\"system\",\"content\":\"You are a helpful assistant AI.\"},{\"role\":\"user\",	\"content\":\"Who made Linux?\"}]}"
-    		```
-    	* Bash
-			```bash
-			curl -X POST "$URL/api/chat" \
-			-H "accept: application/json" \
-			-H "Content-Type: application/json" \
-			-d "{\"messages\":[{\"role\":\"system\",\"content\":\"You are a helpful assistant AI.\"},{\"role\":\"user\",	\"content\":\"Who made Linux?\"}]}"	
-			```
-	* Which **has `Require authentication` enabled** for authentication:
-    	* Command Prompt (Windows)
-			```cmd
-    		gcloud auth print-identity-token > temp.txt
-    		SET /p ACCESS_TOKEN= < temp.txt
-    		DEL temp.txt
-			
-    		curl -X POST "%URL%/api/chat" ^
-    		-H  "accept: application/json" ^
-    		-H  "Content-Type: application/json" ^
-    		-H "Authorization: Bearer %ACCESS_TOKEN%" ^
-    		-d "{\"messages\":[{\"role\":\"system\",\"content\":\"You are a helpful assistant AI.\"},{\"role\":\"user\",\"content\":\"Who made Linux?\"}]}"
-			```
-    	* Bash
-			```bash
-			export ACCESS_TOKEN=$(gcloud auth print-identity-token)
-			
-			curl -X POST "$URL/api/chat" \
-    	    -H  "accept: application/json" \
-    	    -H  "Content-Type: application/json" \
-    	    -H "Authorization: Bearer $ACCESS_TOKEN" \
-    	    -d "{\"messages\":[{\"role\":\"system\",\"content\":\"You are a helpful assistant AI.\"},{\"role\":\"user\",\"content\":\"Who made Linux?\"}]}"
-			```
-	* Which **uses Firebase Admin SDK** authentication:<br/>
-		Your app or website will have to send a web request to the service. The URL to send the request to is the one you got from the previous step, the headers
-		are `accept: application/json`, `Content-Type: application/json` and `Authorization: Bearer ID_TOKEN_GOES_HERE`. Remember to replace `ID_TOKEN_GOES_HERE` in
-		the third header with the user's actual ID token. To retrieve the ID token, check out the [***Firebase documentation***](https://firebase.google.com/docs/auth/admin/verify-id-tokens#retrieve_id_tokens_on_clients). The data to send to the service should look something like this: `{"messages":[{"role":"system","content":"A system prompt for the AI"},{"role":"user","content":"A user's prompt for the AI."}]}`.
-	* Which uses both **Firebase Admin SDK and has `Require authentication` enabled** for authentication:
-		You will have to combine the method for testing the Admin SDK authentication and the one for testing the `Require authentication` option.
-
-## Congrats!
-
-You've deployed a `LLaMA` model to your Google Cloud Project!
+## Changelog
+* v1.2.10 **[Breaking changes]**
+	* Updated to LLaMA CPP Python v0.1.81.
+		- **GGML models *will not* work, as LLaMA CPP has dropped GGML support.**
+		- I am working on a tutorial on how to convert your GGML models to GGUF models.
+		- Currently, I am using a converted GGUF model of the original 13b model I was previously using. You can find it here: <https://huggingface.co/uralstech/LLaMA-2-13b-Chat-GGUF>
+	* Firebase Admin SDK authentication will now work on Google Compute Engine Virtual Machines.
+	* All scripts should now work with earlier versions of Python.
+		- Tested on Python 3.8.10.
